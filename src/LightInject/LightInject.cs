@@ -2633,6 +2633,8 @@ namespace LightInject
 
         private readonly Stack<Action<IEmitter>> dependencyStack = new Stack<Action<IEmitter>>();
 
+        private readonly Stack<Action<IEmitter>> emittingMethods = new Stack<Action<IEmitter>>();
+
         private readonly Lazy<IConstructionInfoProvider> constructionInfoProvider;
 
         private readonly List<IDisposable> disposableObjects = new List<IDisposable>();
@@ -4918,6 +4920,11 @@ namespace LightInject
                 }
             }
 
+            if (emittingMethods.Count > 0)
+            {
+                emitMethods.RemoveAll(em => emittingMethods.Contains(em));
+            }
+
             if (dependencyStack.Count > 0 && emitMethods.Contains(dependencyStack.Peek()))
             {
                 emitMethods.Remove(dependencyStack.Peek());
@@ -5007,7 +5014,8 @@ namespace LightInject
 
         private Action<IEmitter> ResolveEmitMethod(ServiceRegistration serviceRegistration)
         {
-            return emitter =>
+            Action<IEmitter> emitMethod = null;
+            emitMethod = emitter =>
             {
                 var serviceOverrides = overrides.Items.Where(so => so.CanOverride(serviceRegistration)).ToArray();
                 foreach (var serviceOverride in serviceOverrides)
@@ -5015,22 +5023,31 @@ namespace LightInject
                     serviceRegistration = serviceOverride.Execute(this, serviceRegistration);
                 }
 
-                if (serviceRegistration.Lifetime == null)
+                emittingMethods.Push(emitMethod);
+                try
                 {
-                    if (options.OptimizeForLargeObjectGraphs)
+                    if (serviceRegistration.Lifetime == null)
                     {
-                        EmitLifetime(serviceRegistration, e => EmitNewInstanceWithDecorators(serviceRegistration, e), emitter);
+                        if (options.OptimizeForLargeObjectGraphs)
+                        {
+                            EmitLifetime(serviceRegistration, e => EmitNewInstanceWithDecorators(serviceRegistration, e), emitter);
+                        }
+                        else
+                        {
+                            EmitNewInstanceWithDecorators(serviceRegistration, emitter);
+                        }
                     }
                     else
                     {
-                        EmitNewInstanceWithDecorators(serviceRegistration, emitter);
+                        EmitLifetime(serviceRegistration, e => EmitNewInstanceWithDecorators(serviceRegistration, e), emitter);
                     }
                 }
-                else
+                finally
                 {
-                    EmitLifetime(serviceRegistration, e => EmitNewInstanceWithDecorators(serviceRegistration, e), emitter);
+                    emittingMethods.Pop();
                 }
             };
+            return emitMethod;
         }
 
         private void EmitNewInstanceWithDecorators(ServiceRegistration serviceRegistration, IEmitter emitter)
